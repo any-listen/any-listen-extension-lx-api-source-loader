@@ -1,5 +1,6 @@
 import { command, console, app, t, request, configuration } from './shared/hostAPI'
 import { addScript, getScript } from './shared/lxSourceManage'
+import { viewSourceUpdates } from './shared/sourceUpdates'
 
 const addLocalSource = async () => {
   await app
@@ -96,5 +97,6 @@ export const initCommand = async () => {
     command.registerCommand('addLocalSource', addLocalSource),
     command.registerCommand('addRemoteSource', addRemoteSource),
     command.registerCommand('exportSources', exportSources),
+    command.registerCommand('viewSourceUpdates', viewSourceUpdates),
   ])
 }

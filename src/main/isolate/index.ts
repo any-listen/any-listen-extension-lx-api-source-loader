@@ -2,10 +2,12 @@ import { createMessage2Call } from 'message2call'
 
 import { EXTENSION } from '../shared/constants'
 import { app, console, createIsolateContext, t } from '../shared/hostAPI'
+import { discardSourceUpdates, recordSourceUpdate } from '../shared/sourceUpdates'
 import { verifyUrl } from '../shared/utils'
 import { exposeObject } from './exposeObject'
 
 const createIsolate = async (scriptInfo: LXScriptInfoFull) => {
+  const lifetime = new AbortController()
   let sources: Record<string, string[]> | null = null
   const msg2call = createMessage2Call<IPCIsolateObject>({
     exposeObj: {
@@ -30,16 +32,12 @@ const createIsolate = async (scriptInfo: LXScriptInfoFull) => {
         }
       },
       async showUpdateAlert(log: string, url?: string) {
-        void app.showMessage(
-          t('isolate.updateAvailable', {
-            name: scriptInfo.name || scriptInfo.fileName,
-            log: typeof log === 'string' ? log : JSON.stringify(log),
-          }),
-          {
-            type: 'info',
-          }
-        )
-        console.log(`Update available:\n${log}${url ? `\nUpdate URL: ${url}` : ''}`)
+        try {
+          await recordSourceUpdate(scriptInfo, lifetime.signal, log, url)
+        } catch (error) {
+          console.error('Failed to queue source update:', (error as Error).message)
+          throw error
+        }
       },
     },
     sendMessage(data) {
@@ -56,7 +54,11 @@ const createIsolate = async (scriptInfo: LXScriptInfoFull) => {
 
   return {
     runScript: async (code: string) => isolate.run(code),
-    destroy: async () => isolate.destroy(),
+    destroy: async () => {
+      lifetime.abort()
+      discardSourceUpdates(lifetime.signal)
+      await isolate.destroy()
+    },
     remote: msg2call.remote,
     get sources() {
       return sources
@@ -112,9 +114,14 @@ export const scripts: Array<{
 
 export const runScript = async (id: string, scriptInfo: LXScriptInfoFull, script: string, enabledSourceLogout: boolean) => {
   const isolate = await createIsolate(scriptInfo)
-  await isolate.remote.setEnabledSourceLogout(enabledSourceLogout)
-  await isolate.remote.setupEnv(scriptInfo, script)
-  await isolate.runScript(script)
+  try {
+    await isolate.remote.setEnabledSourceLogout(enabledSourceLogout)
+    await isolate.remote.setupEnv(scriptInfo, script)
+    await isolate.runScript(script)
+  } catch (error) {
+    await isolate.destroy().catch(() => {})
+    throw error
+  }
 
   scripts.push({
     id,

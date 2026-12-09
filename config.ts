@@ -43,8 +43,13 @@ const config: ExtensionConfig = {
         enumNameFiled: 'name',
         enumDescriptionFiled: 'fileDesc',
         removeable: true,
-        actionCommands: ['addLocalSource', 'addRemoteSource', 'exportSources'],
-        actionCommandNames: ['{settings.addLocalSource}', '{settings.addRemoteSource}', '{command.exportSourcesName}'],
+        actionCommands: ['addLocalSource', 'addRemoteSource', 'exportSources', 'viewSourceUpdates'],
+        actionCommandNames: [
+          '{settings.addLocalSource}',
+          '{settings.addRemoteSource}',
+          '{command.exportSourcesName}',
+          '{sourceUpdates.title}',
+        ],
       },
     ],
     resource: [
@@ -89,6 +94,11 @@ const config: ExtensionConfig = {
         command: 'exportSources',
         name: '{command.exportSourcesName}',
         description: '{command.exportSourcesDescription}',
+      },
+      {
+        command: 'viewSourceUpdates',
+        name: '{sourceUpdates.title}',
+        description: '{sourceUpdates.description}',
       },
     ],
   },
