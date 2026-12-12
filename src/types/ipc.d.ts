@@ -6,11 +6,32 @@ declare global {
     homepage?: string
     version?: string
   }
+  interface LXScriptHealth {
+    at?: number
+    initOk?: boolean
+    initMs?: number
+    initCount?: number
+    initError?: string
+    urlOk?: boolean
+    urlMs?: number
+    urlTotal?: number
+    urlError?: string
+    /** 按平台拆分的取链结果（源支持多平台时分别记录） */
+    platforms?: Record<string, { ok: boolean; ms: number; error?: string }>
+  }
   interface LXScriptInfoFull extends LXScriptInfo {
     id: string
     allowShowUpdateAlert: boolean
     fileName: string
     fileDesc: string
+    /** 原始描述（不含测速信息），每次测速结果写回时以此为基础重建 */
+    baseDesc?: string
+    /** 脚本声明支持的源与音质，加载后持久化，供轮换模式下未加载时路由 */
+    sources?: Record<string, string[]>
+    /** 远程源的导入地址，用于定时自动更新 */
+    srcUrl?: string
+    /** 测速统计 */
+    health?: LXScriptHealth
   }
 
   interface IPCIsolateObject {
