@@ -1,6 +1,7 @@
 import { app, console, crypto, storage, t } from './hostAPI'
 
 type SourceSignal = AbortController['signal']
+type UpdateResult = 'unconfirmed' | 'acknowledged' | 'saveFailed'
 
 interface SourceUpdate {
   id: string
@@ -19,19 +20,56 @@ let autoTask: Promise<void> | undefined
 let manualTask: Promise<void> | undefined
 let activeDialog: { update: SourceUpdate; controller: AbortController } | undefined
 
-const accessAcknowledged = async <T>(action: (acknowledged: string[]) => T | Promise<T>) => {
-  const task = storageQueue.then(async () => {
-    const state = (await storage.fileExists(updatesFile))
-      ? (JSON.parse(await storage.readFile(updatesFile, 'utf-8')) as { acknowledged?: string[] })
-      : {}
-    // Legacy files also contain pending notices from previous runs.
-    return action(state.acknowledged ?? [])
-  })
-  storageQueue = task.then(() => {}).catch(() => {})
+const queueStorage = async (action: () => Promise<void>) => {
+  const task = storageQueue.then(action)
+  storageQueue = task.catch(() => {})
   return task
 }
 
-const showUpdate = async (update: SourceUpdate, automatic: boolean) => {
+const readAcknowledged = async (): Promise<{ ids: Set<string>; damagedContent?: string }> => {
+  const ids = new Set<string>()
+  // Let I/O errors propagate so a failed read can never authorize a write.
+  if (!(await storage.fileExists(updatesFile))) return { ids }
+  const content = await storage.readFile(updatesFile, 'utf-8')
+  let state: unknown
+  try {
+    state = JSON.parse(content)
+  } catch {
+    console.warn('Invalid JSON in', updatesFile)
+    return { ids, damagedContent: content }
+  }
+
+  if (state && typeof state === 'object' && !Array.isArray(state)) {
+    // Ignore pending notices from older versions, even when no IDs were saved.
+    if (!('acknowledged' in state) && 'pending' in state && Array.isArray(state.pending)) return { ids }
+    if ('acknowledged' in state && Array.isArray(state.acknowledged)) {
+      let damaged = false
+      for (const id of state.acknowledged) {
+        if (typeof id === 'string' && /^[a-f0-9]{32}$/i.test(id)) ids.add(id.toLowerCase())
+        else damaged = true
+      }
+      if (!damaged) return { ids }
+    }
+  }
+  console.warn('Invalid source update read history in', updatesFile)
+  return { ids, damagedContent: content }
+}
+
+const acknowledgeUpdate = async (update: SourceUpdate) => {
+  const { ids, damagedContent } = await readAcknowledged()
+  if (damagedContent !== undefined) {
+    try {
+      await storage.writeFile(`${updatesFile}.corrupt.bak`, damagedContent)
+    } catch (error) {
+      console.warn('Failed to back up damaged source update history:', error)
+    }
+  }
+  ids.add(update.id)
+  await storage.writeFile(updatesFile, JSON.stringify({ acknowledged: [...ids] }))
+  if (pendingUpdates.get(update.id) === update) pendingUpdates.delete(update.id)
+}
+
+const showUpdate = async (update: SourceUpdate, automatic: boolean): Promise<UpdateResult> => {
   const heading = t('isolate.updateAvailable', { name: update.name })
   const { log, url } = update
   const links = log.match(/\(?https?:\/\/[^\s<>"`“”‘’，。！？；：、（）【】《》「」]+/gi)
@@ -55,19 +93,24 @@ const showUpdate = async (update: SourceUpdate, automatic: boolean) => {
       buttons: [{ text: t('sourceUpdates.acknowledge') }],
       signal: controller.signal,
     })
-    if (result !== 0 || controller.signal.aborted) return false
-
-    await accessAcknowledged(async (acknowledged) => {
-      await storage.writeFile(updatesFile, JSON.stringify({ acknowledged: [...acknowledged, update.id] }))
-      if (pendingUpdates.get(update.id) === update) pendingUpdates.delete(update.id)
-    })
-    return true
+    if (result !== 0 || controller.signal.aborted) return 'unconfirmed'
   } catch (error) {
-    if (!controller.signal.aborted) console.error('Failed to show or acknowledge source update:', (error as Error).message)
-    return false
+    if (!controller.signal.aborted) console.error('Failed to show source update:', (error as Error).message)
+    return 'unconfirmed'
   } finally {
     if (timeout !== undefined) clearTimeout(timeout)
     activeDialog = undefined
+  }
+
+  try {
+    await queueStorage(async () => acknowledgeUpdate(update))
+    return 'acknowledged'
+  } catch (error) {
+    console.error('Failed to save source update read history:', error)
+    void app.showMessage(t('sourceUpdates.saveFailed'), { type: 'error', modal: false }).catch((err: unknown) => {
+      console.error('Failed to show source update save error:', err)
+    })
+    return 'saveFailed'
   }
 }
 
@@ -94,9 +137,12 @@ const scheduleSourceUpdateAlerts = () => {
 }
 
 export const recordSourceUpdate = async (source: LXScriptInfoFull, sourceSignal: SourceSignal, log: string, url?: string) => {
-  const id = await crypto.md5(JSON.stringify([source.id, log, url ?? '']))
-  await accessAcknowledged((acknowledged) => {
-    if (sourceSignal.aborted || acknowledged.includes(id) || pendingUpdates.has(id)) return
+  const id = (await crypto.md5(JSON.stringify([source.id, log, url ?? '']))).toLowerCase()
+  await queueStorage(async () => {
+    const history = await readAcknowledged().catch((error: unknown) => {
+      console.warn('Failed to read source update history:', error)
+    })
+    if (sourceSignal.aborted || history?.ids.has(id) || pendingUpdates.has(id)) return
     pendingUpdates.set(id, { id, sourceSignal, name: source.name || source.fileName, log, url })
     scheduleSourceUpdateAlerts()
   })
@@ -117,7 +163,8 @@ const showManualUpdates = async () => {
   }
   for (const update of [...pendingUpdates.values()]) {
     if (pendingUpdates.get(update.id) !== update) continue
-    if (!(await showUpdate(update, false)) && !update.sourceSignal.aborted) break
+    const result = await showUpdate(update, false)
+    if (result === 'unconfirmed' && !update.sourceSignal.aborted) break
   }
 }
 

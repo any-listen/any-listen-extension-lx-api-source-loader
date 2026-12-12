@@ -36,6 +36,7 @@
   "sourceUpdates.acknowledge": "已读",
   "sourceUpdates.description": "查看本次运行收到的自定义源更新说明和下载地址",
   "sourceUpdates.empty": "本次运行尚未收到未读的更新通知",
+  "sourceUpdates.saveFailed": "已读状态保存失败，请稍后重试。",
   "sourceUpdates.title": "查看自定义源更新",
   "txName": "企鹅音乐",
   "wyName": "网易音乐"

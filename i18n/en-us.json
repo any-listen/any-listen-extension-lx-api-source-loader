@@ -36,6 +36,7 @@
   "sourceUpdates.acknowledge": "Mark as read",
   "sourceUpdates.description": "View custom source release notes and download links received in this session",
   "sourceUpdates.empty": "No unread update notifications in this session",
+  "sourceUpdates.saveFailed": "Could not save the read status. Please try again later.",
   "sourceUpdates.title": "View custom source updates",
   "txName": "Tencent",
   "wyName": "NetEase"
