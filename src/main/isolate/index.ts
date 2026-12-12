@@ -1,7 +1,16 @@
 import { createMessage2Call } from 'message2call'
 
 import { readMethodTimeout, resolveEnabled } from '../enabled'
-import { CONFIG_KEYS, EXTENSION, HEALTH_INIT_TIMEOUT, MAX_SCRIPTS } from '../shared/constants'
+import {
+  CONFIG_KEYS,
+  EXTENSION,
+  HEALTH_INIT_TIMEOUT,
+  MAX_SCRIPTS,
+  PLATFORMS,
+  PLATFORM_PRIORITY_KEYS,
+  type Platform,
+} from '../shared/constants'
+import { buildRoutePlan, type RoutePlan, type ScriptEntry } from '../shared/routing'
 import { app, configuration, console, createIsolateContext, t } from '../shared/hostAPI'
 import { getAllScriptInfos, getScript, getScriptInfo, updateScriptHealth, updateScriptSources } from '../shared/lxSourceManage'
 import { verifyUrl } from '../shared/utils'
@@ -344,26 +353,59 @@ export const disposeAll = async (reason = 'unload'): Promise<void> => {
   runtimes.clear()
 }
 
-/** 找一个能处理指定源与音质的已启用脚本（按勾选优先级） */
+/** 读取平台优先级配置（每平台一项） */
+const readPlatformPriority = async (): Promise<Partial<Record<Platform, string>>> => {
+  const platforms = PLATFORMS
+  const keys = platforms.map((platform) => PLATFORM_PRIORITY_KEYS[platform])
+  const values = await configuration.getConfigs<Array<string | null>>(keys)
+  const result: Partial<Record<Platform, string>> = {}
+  platforms.forEach((platform, index) => {
+    const value = values[index]
+    if (typeof value === 'string' && value.trim()) result[platform] = value
+  })
+  return result
+}
+
+/** 构建当前配置下的平台路由 */
+const buildCurrentRoutePlan = async (): Promise<RoutePlan> => {
+  const [state, infos, priority, rawScriptPlatforms] = await Promise.all([
+    resolveEnabled(),
+    getAllScriptInfos(),
+    readPlatformPriority(),
+    configuration
+      .getConfigs<[string | null]>([CONFIG_KEYS.scriptPlatforms])
+      .then(([value]) => (typeof value === 'string' ? value : '')),
+  ])
+  const scripts: ScriptEntry[] = infos.map((info) => ({
+    id: info.id,
+    name: info.name ?? '',
+    fileName: info.fileName ?? '',
+    // 能力优先取运行时/内存缓存，其次持久化（重启后未加载脚本靠它路由）
+    sources: runtimes.get(info.id)?.sources ?? sourceCache.get(info.id) ?? info.sources ?? {},
+  }))
+  return buildRoutePlan(scripts, state.effective, priority, rawScriptPlatforms)
+}
+
+/** 找一个能处理指定平台与音质的脚本（按平台优先级） */
 const findTargetScript = async (
   musicInfo: AnyListen_API.MusicInfoOnline,
   type: string,
   excludeIds: string[]
 ): Promise<[string, string] | null> => {
-  const [state, infos] = await Promise.all([resolveEnabled(), getAllScriptInfos()])
-  const candidates = state.effective.filter((id) => !excludeIds.includes(id))
   const source = musicInfo.meta?.source as string | undefined
   if (!source) return null
 
-  const infoMap = new Map(infos.map((info) => [info.id, info]))
+  const plan = await buildCurrentRoutePlan()
+  const candidates = (plan.platforms[source] ?? []).filter((id) => !excludeIds.includes(id))
+  if (!candidates.length) return null
+
   const startIdx = Math.max(0, QUALITIES.indexOf(type as (typeof QUALITIES)[number]))
   for (let i = startIdx; i >= 0; i--) {
     const quality = QUALITIES[i]!
     for (const id of candidates) {
-      // 优先用内存缓存，其次运行时能力，最后是持久化能力（重启后未加载脚本靠它路由）
-      const cached =
-        sourceCache.get(id) ?? runtimes.get(id)?.sources ?? infoMap.get(id)?.sources
-      if (!cached?.[source]?.includes(quality)) continue
+      const sources =
+        runtimes.get(id)?.sources ?? sourceCache.get(id) ?? (await getScriptInfo(id))?.sources
+      if (!sources?.[source]?.includes(quality)) continue
       return [id, quality]
     }
   }
@@ -406,7 +448,10 @@ export const getMusicUrl = async (
 
 /**
  * 合成用于取链探测的 musicInfo。
- * 同时填充各平台的 ID 别名字段，兼容不同脚本的读取方式（songmid / hash / musicId 等）。
+ *
+ * 必须按 LX 自定义源协议提供**顶层扁平字段**：脚本用 `musicInfo.songmid` 取 ID，
+ * 隔离层也会读 `musicInfo.source` 来分派平台。同时保留宿主格式的 `meta`，
+ * 兼容部分脚本读 meta 的写法。
  */
 const buildProbeMusicInfo = (
   source: string,
@@ -415,28 +460,37 @@ const buildProbeMusicInfo = (
   query: string
 ): AnyListen_API.MusicInfoOnline => {
   const qualitys = Object.fromEntries([[quality, { size: 0 }]]) as Record<string, { size: number }>
+  const aliases = {
+    songmid: id,
+    hash: id,
+    songId: id,
+    musicId: id,
+    copyrightId: id,
+    strMediaMid: id,
+    mediaMid: id,
+    albumMid: '',
+    albumId: '',
+    lrcUrl: '',
+    mrcUrl: '',
+    trcUrl: '',
+  }
   return {
-    id: `probe-${source}`,
+    // ---- LX 扁平格式（脚本按官方协议解构）----
     name: query,
     singer: '测速',
+    source,
     interval: '00:00',
+    albumName: '',
+    typeUrl: {},
+    types: { [quality]: {} },
+    ...aliases,
+    // ---- 宿主格式（兼容读 meta 的脚本）----
+    id: `probe-${source}`,
     isLocal: false,
     meta: {
       source,
-      musicId: id,
-      albumName: '',
       qualitys,
-      // 各平台 ID 别名，覆盖脚本不同读取习惯
-      songmid: id,
-      hash: id,
-      songId: id,
-      copyrightId: id,
-      strMediaMid: id,
-      albumMid: '',
-      albumId: '',
-      lrcUrl: '',
-      mrcUrl: '',
-      trcUrl: '',
+      ...aliases,
     },
   } as unknown as AnyListen_API.MusicInfoOnline
 }
@@ -448,7 +502,8 @@ const buildProbeMusicInfo = (
 export const probeScript = async (
   info: LXScriptInfoFull,
   probeIds: Record<string, string>,
-  query: string
+  query: string,
+  enabledPlatforms?: string[]
 ): Promise<LXScriptHealth> => {
   const result: LXScriptHealth = {
     initOk: false,
@@ -465,30 +520,41 @@ export const probeScript = async (
     result.initCount = Object.values(runtime.sources ?? {}).reduce((sum, list) => sum + list.length, 0)
     await updateScriptSources(info.id, runtime.sources ?? {}).catch(() => {})
 
-    // 逐个声明的源测取链，记录首个成功/失败结果
+    // 逐个平台测取链，分别记录（源支持多平台时各自展示）
     const sources = runtime.sources ?? info.sources ?? {}
+    const allowed = enabledPlatforms?.length ? new Set(enabledPlatforms) : null
+    const platformResults: Record<string, { ok: boolean; ms: number; error?: string }> = {}
     let urlTotal = 0
     let urlMsSum = 0
     let urlOkCount = 0
     let lastUrlError: string | undefined
     for (const source of Object.keys(sources)) {
+      if (allowed && !allowed.has(source)) continue
       const id = probeIds[source]
       const qualitys = sources[source] ?? []
       if (!id || !qualitys.length) continue
-      const quality = qualitys[0]!
+      // 优先用最低音质探测：字段要求最少，成功率最高
+      const quality = qualitys.includes('128k') ? '128k' : qualitys[0]!
       const musicInfo = buildProbeMusicInfo(source, id, quality, query)
       const t0 = Date.now()
-      urlTotal++
+      let ok = false
+      let error: string | undefined
       try {
         const url = await runtime.getMusicUrl(musicInfo, quality)
-        if (typeof url === 'string' && /^https?:/.test(url)) urlOkCount++
-        else lastUrlError = '脚本未返回有效 URL'
-      } catch (error) {
-        lastUrlError = shortError(error)
+        if (typeof url === 'string' && /^https?:/.test(url)) ok = true
+        else error = t('health.invalidUrl')
+      } catch (err) {
+        error = shortError(err)
       }
-      urlMsSum += Date.now() - t0
+      const ms = Date.now() - t0
+      platformResults[source] = { ok, ms, ...(error ? { error } : {}) }
+      urlTotal++
+      urlMsSum += ms
+      if (ok) urlOkCount++
+      else lastUrlError ??= error
     }
     if (urlTotal) {
+      result.platforms = platformResults
       result.urlTotal = urlTotal
       result.urlMs = Math.round(urlMsSum / urlTotal)
       result.urlOk = urlOkCount > 0

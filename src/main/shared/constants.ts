@@ -19,8 +19,23 @@ export const HEALTH_CONCURRENCY = 2
 /** 检测用的默认关键词（LX 脚本暂无搜索接口，仅作展示/后续扩展） */
 export const PROBE_QUERY_DEFAULT = '周杰伦'
 
+/** 支持的平台代号（与 LX 协议一致） */
+export const PLATFORMS = ['kw', 'kg', 'tx', 'wy', 'mg'] as const
+export type Platform = (typeof PLATFORMS)[number]
+
+/** 设置项里每个平台的优先级配置键 */
+export const PLATFORM_PRIORITY_KEYS: Record<Platform, string> = {
+  kw: 'platformPriorityKw',
+  kg: 'platformPriorityKg',
+  tx: 'platformPriorityTx',
+  wy: 'platformPriorityWy',
+  mg: 'platformPriorityMg',
+}
+
 export const CONFIG_KEYS = {
   imported: 'importedScriptSources',
+  /** 每源启用的平台：`源名:kw,tx|源B:wy`，未出现的源启用其声明的全部平台 */
+  scriptPlatforms: 'scriptPlatforms',
   enabled: 'enabledScripts',
   rotation: 'rotationEnabled',
   methodTimeout: 'methodTimeout',

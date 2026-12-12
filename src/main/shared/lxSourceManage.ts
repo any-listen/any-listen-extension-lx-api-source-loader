@@ -90,6 +90,15 @@ export const updateScriptSources = async (id: string, sources: Record<string, st
   await configuration.setConfigs({ importedScriptSources: infos })
 }
 
+/** 平台代号 → i18n 名称键 */
+const PLATFORM_LABEL_KEY: Record<string, string> = {
+  kw: 'kwName',
+  kg: 'kgName',
+  tx: 'txName',
+  wy: 'wyName',
+  mg: 'mgName',
+}
+
 /** 测速信息写回 fileDesc（以 baseDesc 为基础重建，避免重复叠加） */
 const buildDesc = (info: LXScriptInfoFull): string => {
   const parts: string[] = []
@@ -101,14 +110,24 @@ const buildDesc = (info: LXScriptInfoFull): string => {
       parts.push(t('health.initFail', { error: health.initError ?? '' }))
     }
   }
-  if (health?.urlTotal != null && health.urlTotal > 0) {
-    if (health.urlOk) {
-      parts.push(t('health.urlOk', { ms: health.urlMs ?? 0, total: health.urlTotal }))
-    } else {
-      parts.push(
-        t('health.urlFail', { total: health.urlTotal, error: health.urlError ?? t('health.unknownReason') })
-      )
-    }
+  // 按平台分别展示取链结果
+  const platforms = health?.platforms ?? {}
+  for (const [platform, item] of Object.entries(platforms)) {
+    const labelKey = PLATFORM_LABEL_KEY[platform]
+    const label = labelKey ? t(labelKey) : platform
+    parts.push(
+      item.ok
+        ? t('health.platformOk', { platform: label, ms: item.ms })
+        : t('health.platformFail', { platform: label, error: item.error ?? t('health.unknownReason') })
+    )
+  }
+  // 没拿到平台明细但存在汇总值时（旧数据/被动统计），退回整体展示
+  if (!Object.keys(platforms).length && health?.urlTotal != null && health.urlTotal > 0) {
+    parts.push(
+      health.urlOk
+        ? t('health.urlOk', { ms: health.urlMs ?? 0, total: health.urlTotal })
+        : t('health.urlFail', { total: health.urlTotal, error: health.urlError ?? t('health.unknownReason') })
+    )
   }
   return [info.baseDesc ?? info.fileDesc, parts.join(' · ')].filter(Boolean).join(' · ')
 }

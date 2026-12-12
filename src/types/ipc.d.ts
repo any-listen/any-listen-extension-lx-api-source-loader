@@ -16,6 +16,8 @@ declare global {
     urlMs?: number
     urlTotal?: number
     urlError?: string
+    /** 按平台拆分的取链结果（源支持多平台时分别记录） */
+    platforms?: Record<string, { ok: boolean; ms: number; error?: string }>
   }
   interface LXScriptInfoFull extends LXScriptInfo {
     id: string

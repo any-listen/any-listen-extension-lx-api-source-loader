@@ -1,15 +1,23 @@
 /**
  * 一键测速：逐个临时加载脚本，测初始化 + 用配置的音乐 ID 实际取链，
- * 记录成功与否和耗时，写回每个源的 fileDesc。
+ * 按「源 × 平台」分别记录，写回每个源的 fileDesc。
  *
  * 检测期间挂起自动同步并释放全部上下文，避免打爆宿主 5 个隔离上下文上限。
  */
 
-import { CONFIG_KEYS, HEALTH_CONCURRENCY, PROBE_IDS } from './shared/constants'
+import { readProbeQuery } from './enabled'
+import { disposeAll, probeScript, withSyncSuspended } from './isolate'
+import {
+  CONFIG_KEYS,
+  HEALTH_CONCURRENCY,
+  PLATFORM_PRIORITY_KEYS,
+  PLATFORMS,
+  PROBE_IDS,
+  type Platform,
+} from './shared/constants'
 import { app, configuration, console, t } from './shared/hostAPI'
 import { getAllScriptInfos, updateScriptHealth } from './shared/lxSourceManage'
-import { disposeAll, probeScript, withSyncSuspended } from './isolate'
-import { readProbeQuery } from './enabled'
+import { buildRoutePlan, isPlatformEnabled, type ScriptEntry } from './shared/routing'
 
 export interface HealthItem {
   info: LXScriptInfoFull
@@ -22,6 +30,19 @@ export interface HealthSummary {
   urlOk: number
   durationMs: number
   items: HealthItem[]
+}
+
+const PLATFORM_LABEL_KEY: Record<Platform, string> = {
+  kw: 'kwName',
+  kg: 'kgName',
+  tx: 'txName',
+  wy: 'wyName',
+  mg: 'mgName',
+}
+
+const platformLabel = (platform: string): string => {
+  const key = PLATFORM_LABEL_KEY[platform as Platform]
+  return key ? t(key) : platform
 }
 
 /** 读取用户为各源配置的测速音乐 ID（未填则用默认值） */
@@ -37,13 +58,43 @@ const readProbeIds = async (): Promise<Record<string, string>> => {
   return result
 }
 
+/** 读取每源平台开关原始字符串 */
+const readScriptPlatformsRaw = async (): Promise<string> => {
+  const [raw] = await configuration.getConfigs<[string | null]>([CONFIG_KEYS.scriptPlatforms])
+  return typeof raw === 'string' ? raw : ''
+}
+
+/** 读取平台优先级配置 */
+const readPlatformPriority = async (): Promise<Partial<Record<Platform, string>>> => {
+  const keys = PLATFORMS.map((platform) => PLATFORM_PRIORITY_KEYS[platform])
+  const values = await configuration.getConfigs<Array<string | null>>(keys)
+  const result: Partial<Record<Platform, string>> = {}
+  PLATFORMS.forEach((platform, index) => {
+    const value = values[index]
+    if (typeof value === 'string' && value.trim()) result[platform] = value
+  })
+  return result
+}
+
 /** 检测全部已导入脚本 */
 export const checkAllSources = async (): Promise<HealthSummary> => {
-  const [infos, probeIds, query] = await Promise.all([
-    getAllScriptInfos(),
+  const infos = await getAllScriptInfos()
+  const scripts: ScriptEntry[] = infos.map((info) => ({
+    id: info.id,
+    name: info.name ?? '',
+    fileName: info.fileName ?? '',
+    sources: info.sources ?? {},
+  }))
+  const [probeIds, query, scriptPlatformsRaw, priority] = await Promise.all([
     readProbeIds(),
     readProbeQuery(),
+    readScriptPlatformsRaw(),
+    readPlatformPriority(),
   ])
+
+  // 用全部脚本构建路由，仅用于判断「该源该平台是否启用」（平台开关生效）
+  const plan = buildRoutePlan(scripts, infos.map((info) => info.id), priority, scriptPlatformsRaw)
+
   const startedAt = Date.now()
   const results = new Map<string, LXScriptHealth>()
 
@@ -56,7 +107,9 @@ export const checkAllSources = async (): Promise<HealthSummary> => {
           const index = cursor++
           if (index >= infos.length) return
           const info = infos[index]!
-          results.set(info.id, await probeScript(info, probeIds, query))
+          const declared = Object.keys(info.sources ?? {})
+          const enabled = declared.filter((platform) => isPlatformEnabled(plan, info.id, platform))
+          results.set(info.id, await probeScript(info, probeIds, query, enabled))
         }
       })
       await Promise.all(runners)
@@ -84,21 +137,28 @@ export const checkAllSources = async (): Promise<HealthSummary> => {
   }
 }
 
+/** 把单条健康结果格式化成「初始化 + 各平台取链」 */
+export const formatHealthDetail = (health: LXScriptHealth): string => {
+  const init = health.initOk
+    ? t('health.initOk', { ms: health.initMs ?? 0, count: health.initCount ?? 0 })
+    : t('health.initFail', { error: health.initError ?? t('health.unknownReason') })
+  const platforms = health.platforms ?? {}
+  const parts = Object.keys(platforms).map((platform) => {
+    const item = platforms[platform]!
+    const label = platformLabel(platform)
+    return item.ok
+      ? t('health.platformOk', { platform: label, ms: item.ms })
+      : t('health.platformFail', { platform: label, error: item.error ?? t('health.unknownReason') })
+  })
+  return [init, ...parts].join(' · ')
+}
+
 /** 汇总成一段可读文本（命令结果弹窗用） */
 export const formatHealthSummary = (summary: HealthSummary): string => {
   if (!summary.total) return t('health.empty')
   const lines = summary.items.map(({ info, health }) => {
     const name = info.name || info.fileName || info.id
-    const init = health.initOk
-      ? t('health.initOk', { ms: health.initMs ?? 0, count: health.initCount ?? 0 })
-      : t('health.initFail', { error: health.initError ?? t('health.unknownReason') })
-    const url =
-      health.urlTotal != null && health.urlTotal > 0
-        ? health.urlOk
-          ? t('health.urlOk', { ms: health.urlMs ?? 0, total: health.urlTotal })
-          : t('health.urlFail', { total: health.urlTotal, error: health.urlError ?? '' })
-        : t('health.urlSkipped')
-    return `${name}: ${init} · ${url}`
+    return `${name}: ${formatHealthDetail(health)}`
   })
   return [
     t('health.summaryHeader', {
