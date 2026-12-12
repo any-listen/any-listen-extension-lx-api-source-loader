@@ -43,25 +43,88 @@ const parseScript = async (fileName: string, scriptRaw: string): Promise<LXScrip
   const md5 = await crypto.md5(scriptRaw.trim())
   scriptInfo.name ||= fileName
   const desc = `${scriptInfo.version ? `${scriptInfo.version.startsWith('v') ? '' : 'v'}${scriptInfo.version}` : ''}${scriptInfo.author ? `@${scriptInfo.author}` : ''}`
+  const baseDesc = `${desc ? `[${desc}]` : ''}${scriptInfo.description ? ` ${scriptInfo.description}` : ''}`.trim()
   const apiInfo: LXScriptInfoFull = {
     id: md5,
     ...scriptInfo,
     allowShowUpdateAlert: true,
     fileName,
-    fileDesc: `${desc ? `[${desc}]` : ''}${scriptInfo.description ? ` ${scriptInfo.description}` : ''}`.trim(),
+    baseDesc,
+    fileDesc: baseDesc,
   }
   return apiInfo
 }
 
 const SCRIPTS_DIR = 'scripts'
-export const addScript = async (fileName: string, scriptRaw: string) => {
+
+/** 读取单个脚本元信息 */
+export const getScriptInfo = async (id: string): Promise<LXScriptInfoFull | null> => {
+  if (!id) return null
+  const infos = (await configuration.getConfigs<[LXScriptInfoFull[]]>(['importedScriptSources']))[0] ?? []
+  return infos.find((info) => info.id === id) ?? null
+}
+
+/** 读取全部脚本元信息 */
+export const getAllScriptInfos = async (): Promise<LXScriptInfoFull[]> => {
+  return (await configuration.getConfigs<[LXScriptInfoFull[]]>(['importedScriptSources']))[0] ?? []
+}
+
+export const addScript = async (fileName: string, scriptRaw: string, srcUrl?: string) => {
   const apiInfo = await parseScript(fileName, scriptRaw)
+  if (srcUrl) apiInfo.srcUrl = srcUrl
   const infos = (await configuration.getConfigs<[LXScriptInfoFull[]]>(['importedScriptSources']))[0] ?? []
   const targetInfo = infos.find((info) => info.id === apiInfo.id)
   if (targetInfo) throw new Error(t('error.duplicateScript', { fileName, name: targetInfo.name }))
   infos.push(apiInfo)
   await storage.writeFile(`${SCRIPTS_DIR}/${apiInfo.id}`, scriptRaw)
   await configuration.setConfigs({ importedScriptSources: infos })
+}
+
+/** 保存脚本声明的能力（源/音质），供轮换模式下未加载时的取链路由 */
+export const updateScriptSources = async (id: string, sources: Record<string, string[]>) => {
+  const infos = (await configuration.getConfigs<[LXScriptInfoFull[]]>(['importedScriptSources']))[0] ?? []
+  const target = infos.find((info) => info.id === id)
+  if (!target) return
+  if (JSON.stringify(target.sources ?? {}) === JSON.stringify(sources)) return
+  target.sources = sources
+  await configuration.setConfigs({ importedScriptSources: infos })
+}
+
+/** 测速信息写回 fileDesc（以 baseDesc 为基础重建，避免重复叠加） */
+const buildDesc = (info: LXScriptInfoFull): string => {
+  const parts: string[] = []
+  const health = info.health
+  if (health?.initOk != null) {
+    if (health.initOk) {
+      parts.push(t('health.initOk', { ms: health.initMs ?? 0, count: health.initCount ?? 0 }))
+    } else {
+      parts.push(t('health.initFail', { error: health.initError ?? '' }))
+    }
+  }
+  if (health?.urlTotal != null && health.urlTotal > 0) {
+    if (health.urlOk) {
+      parts.push(t('health.urlOk', { ms: health.urlMs ?? 0, total: health.urlTotal }))
+    } else {
+      parts.push(
+        t('health.urlFail', { total: health.urlTotal, error: health.urlError ?? t('health.unknownReason') })
+      )
+    }
+  }
+  return [info.baseDesc ?? info.fileDesc, parts.join(' · ')].filter(Boolean).join(' · ')
+}
+
+/** 批量写回测速结果 */
+export const updateScriptHealth = async (patches: Record<string, Partial<LXScriptHealth>>) => {
+  const infos = (await configuration.getConfigs<[LXScriptInfoFull[]]>(['importedScriptSources']))[0] ?? []
+  let changed = false
+  for (const info of infos) {
+    const patch = patches[info.id]
+    if (!patch) continue
+    info.health = { ...(info.health ?? {}), ...patch, at: Date.now() }
+    info.fileDesc = buildDesc(info)
+    changed = true
+  }
+  if (changed) await configuration.setConfigs({ importedScriptSources: infos })
 }
 export const removeScript = async (id: string) => {
   const infos = (await configuration.getConfigs<[LXScriptInfoFull[]]>(['importedScriptSources']))[0] ?? []
