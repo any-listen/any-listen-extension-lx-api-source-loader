@@ -1,1 +1,4 @@
-- fix sources export
+- allow copying release notes and download links from custom source update notifications
+- add “View custom source updates” to review unread notifications from the current session
+- remember which updates you mark as read so they won't appear again after a restart
+- keep showing new notifications even if the read history is damaged or can't be saved

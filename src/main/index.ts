@@ -6,21 +6,20 @@ import { checkFiles, getScript } from './shared/lxSourceManage'
 
 void initOnlineResource()
 
-const initScripts = async () => {
-  let [config = [], infos = [], enabledSourceLogout = false] = await configuration.getConfigs<
+const syncScripts = async (initial: boolean, updateLogging: boolean) => {
+  const [config, importedInfos, enabledSourceLogout = false] = await configuration.getConfigs<
     [string[], LXScriptInfoFull[], boolean]
   >(['enabledScripts', 'importedScriptSources', 'enabledSourceLogout'])
-
-  void checkFiles(infos)
-
-  // const validInfos = infos.filter((info) => files.includes(info.id))
-  // if (validInfos.length !== infos.length) {
-  //   console.log('Some script infos are invalid, updating...')
-  //   void storage.writeFile('scriptInfos.json', JSON.stringify(validInfos))
-  // }
-
+  const infos = importedInfos ?? []
+  if (initial) void checkFiles(infos)
   const infoMap = new Map(infos.map((info) => [info.id, info]))
-  for (const id of config) {
+  const enabledIds = new Set(config ?? [])
+  const disabledScripts = scripts.filter(({ id }) => !enabledIds.has(id) || !infoMap.has(id))
+  await Promise.all(disabledScripts.map(async (script) => script.destroy().catch(() => {})))
+  if (updateLogging) await updateEnabledSourceLogout(enabledSourceLogout ?? false)
+
+  for (const id of enabledIds) {
+    if (scripts.some((script) => script.id === id)) continue
     const info = infoMap.get(id)
     if (!info) {
       console.error(`No script info found for id ${id}`)
@@ -28,7 +27,7 @@ const initScripts = async () => {
     }
     try {
       const script = await getScript(info.id)
-      await runScript(info.id, info, script, enabledSourceLogout)
+      await runScript(info.id, info, script, enabledSourceLogout ?? false)
     } catch (error) {
       console.error(t('error.loadScriptFailed', { name: info.name || info.id, message: (error as Error).message }))
       void app.showMessage(t('error.loadScriptFailed', { name: info.name || info.id, message: (error as Error).message }), {
@@ -36,53 +35,25 @@ const initScripts = async () => {
       })
     }
   }
-
-  configuration.onConfigChanged(async (keys, newConfig) => {
-    if (keys.includes('enabledSourceLogout')) {
-      enabledSourceLogout = (newConfig.enabledSourceLogout as boolean) || false
-      await updateEnabledSourceLogout(enabledSourceLogout)
-    }
-    if (keys.includes('enabledScripts')) {
-      const newEnabledIds = (newConfig.enabledScripts as string[] | null) || []
-      const enabledIds: string[] = []
-      for (const script of scripts) {
-        if (newEnabledIds.includes(script.id)) {
-          enabledIds.push(script.id)
-          continue
-        }
-        await script.destroy().catch(() => {})
-      }
-      const infos = (await configuration.getConfigs<[LXScriptInfoFull[]]>(['importedScriptSources']))[0] ?? []
-      for (const id of newEnabledIds) {
-        if (enabledIds.includes(id)) continue
-        const targetInfo = infos.find((info) => info.id === id)
-        if (!targetInfo) {
-          console.error(`No script info found for id ${id}`)
-          continue
-        }
-        try {
-          const script = await getScript(id)
-          await runScript(targetInfo.id, targetInfo, script, enabledSourceLogout)
-          // console.log(`Loaded script ${targetInfo.name || targetInfo.id} successfully`)
-        } catch (error) {
-          console.error(
-            t('error.loadScriptFailed', { name: targetInfo.name || targetInfo.id, message: (error as Error).message })
-          )
-          void app.showMessage(
-            t('error.loadScriptFailed', { name: targetInfo.name || targetInfo.id, message: (error as Error).message }),
-            {
-              type: 'error',
-            }
-          )
-        }
-      }
-    }
-  })
 }
 
-initScripts().catch((error) => {
-  console.error(t('error.initScriptsFailed', { message: (error as Error).message }))
+let scriptSync = Promise.resolve()
+const queueScriptSync = async (initial: boolean, updateLogging: boolean) => {
+  scriptSync = scriptSync
+    .then(async () => syncScripts(initial, updateLogging))
+    .catch((error: Error) => {
+      console.error(t('error.initScriptsFailed', { message: error.message }))
+    })
+  await scriptSync
+}
+
+configuration.onConfigChanged(async (keys) => {
+  const updateLogging = keys.includes('enabledSourceLogout')
+  if (updateLogging || keys.includes('enabledScripts') || keys.includes('importedScriptSources')) {
+    await queueScriptSync(false, updateLogging)
+  }
 })
+void queueScriptSync(true, false)
 
 initCommand().catch((error) => {
   console.error(`Failed to initialize commands: ${(error as Error).message}`)

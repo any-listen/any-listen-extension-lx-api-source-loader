@@ -21,7 +21,7 @@
   "error.loadScriptFailed": "加载「{name}」失败，错误信息：{message}",
   "error.parseScriptInfoFailed": "无效的自定义源文件",
   "isolate.loadScriptSuccess": "✔「{name}」初始化完成",
-  "isolate.updateAvailable": "[{name}]发现新版本：{log}",
+  "isolate.updateAvailable": "「{name}」有新版本",
   "kgName": "酷狗音乐",
   "kwName": "酷我音乐",
   "mgName": "咪咕音乐",
@@ -33,6 +33,11 @@
   "settings.enabledSourceLogoutDescription": "记录源输出的日志",
   "settings.scriptSources": "自定义源",
   "settings.scriptSourcesDescription": "配置要启用的 LX Music 自定义源，优先级将根据启用的顺序来确定",
+  "sourceUpdates.acknowledge": "已读",
+  "sourceUpdates.description": "查看本次运行收到的自定义源更新说明和下载地址",
+  "sourceUpdates.empty": "本次运行尚未收到未读的更新通知",
+  "sourceUpdates.saveFailed": "已读状态保存失败，请稍后重试。",
+  "sourceUpdates.title": "查看自定义源更新",
   "txName": "企鹅音乐",
   "wyName": "网易音乐"
 }
