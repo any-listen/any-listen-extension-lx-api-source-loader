@@ -1,7 +1,7 @@
 import { createMessage2Call } from 'message2call'
 
 import { EXTENSION } from '../shared/constants'
-import { app, console, createIsolateContext, t } from '../shared/hostAPI'
+import { app, console, createIsolateContext, env, t } from '../shared/hostAPI'
 import { verifyUrl } from '../shared/utils'
 import { exposeObject } from './exposeObject'
 
@@ -113,7 +113,7 @@ export const scripts: Array<{
 export const runScript = async (id: string, scriptInfo: LXScriptInfoFull, script: string, enabledSourceLogout: boolean) => {
   const isolate = await createIsolate(scriptInfo)
   await isolate.remote.setEnabledSourceLogout(enabledSourceLogout)
-  await isolate.remote.setupEnv(scriptInfo, script)
+  await isolate.remote.setupEnv(scriptInfo, script, env.clientType)
   await isolate.runScript(script)
 
   scripts.push({

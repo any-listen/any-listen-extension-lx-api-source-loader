@@ -7,9 +7,14 @@ import { checkFiles, getScript } from './shared/lxSourceManage'
 void initOnlineResource()
 
 const initScripts = async () => {
-  let [config = [], infos = [], enabledSourceLogout = false] = await configuration.getConfigs<
-    [string[], LXScriptInfoFull[], boolean]
-  >(['enabledScripts', 'importedScriptSources', 'enabledSourceLogout'])
+  const configs = await configuration.getConfigs<[string[], LXScriptInfoFull[], boolean]>([
+    'enabledScripts',
+    'importedScriptSources',
+    'enabledSourceLogout',
+  ])
+  const config = configs[0] ?? []
+  const infos = configs[1] ?? []
+  let enabledSourceLogout = configs[2] ?? false
 
   void checkFiles(infos)
 

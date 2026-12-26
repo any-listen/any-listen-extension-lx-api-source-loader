@@ -8,8 +8,9 @@ declare global {
   var lx: unknown
 }
 
-export const setupEnv = (scriptInfo: Omit<LXScriptInfo, 'id'>, rawScript: string) => {
+export const setupEnv = (scriptInfo: Omit<LXScriptInfo, 'id'>, rawScript: string, env: 'desktop' | 'web' | 'mobile') => {
   setScriptInfo(scriptInfo)
+  const currentEnv = env == 'mobile' ? 'mobile' : 'desktop'
   const EVENT_NAMES = {
     request: 'request',
     inited: 'inited',
@@ -218,7 +219,7 @@ export const setupEnv = (scriptInfo: Omit<LXScriptInfo, 'id'>, rawScript: string
     ) {
       const options: IPCEXtensionRequestOptions = { headers, url, method, form, formdata: formData }
       if (timeout && typeof timeout == 'number' && timeout > 0) options.timeout = Math.min(timeout, 60_000)
-      if (!headers.accept) options.headers!.accept = '*/*'
+      if (!headers.accept) options.headers!.accept = currentEnv == 'desktop' ? '*/*' : 'application/json'
       if (binary) options.binary = body as Uint8Array
       else if (typeof body === 'string') options.text = body
       else if (typeof body === 'object') options.json = body as Record<string, unknown>
@@ -298,7 +299,7 @@ export const setupEnv = (scriptInfo: Omit<LXScriptInfo, 'id'>, rawScript: string
       rawScript,
     },
     version: '2.0.0',
-    env: 'desktop',
+    env: currentEnv,
   }
 
   const freezeObject = (obj: any) => {

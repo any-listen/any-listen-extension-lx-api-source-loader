@@ -25,3 +25,4 @@ export const configuration = api.configuration
 export const musicUtils = api.musicUtils
 export const command = api.command
 export const app = api.app
+export const env = api.env

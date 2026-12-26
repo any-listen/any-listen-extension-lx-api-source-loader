@@ -14,7 +14,7 @@ declare global {
   }
 
   interface IPCIsolateObject {
-    setupEnv: (scriptInfo: LXScriptInfo, rawScript: string) => Promise<void>
+    setupEnv: (scriptInfo: LXScriptInfo, rawScript: string, env: 'desktop' | 'web' | 'mobile') => Promise<void>
     getMusicUrl: (musicInfo: unknown, type: string) => Promise<string>
     setEnabledSourceLogout: (enabled: boolean) => Promise<void>
   }

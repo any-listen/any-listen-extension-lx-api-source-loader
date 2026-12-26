@@ -14,8 +14,8 @@ export const exposeObject: IPCIsolateObject = {
     }
     return handler(musicInfo, type)
   },
-  async setupEnv(info, rawScript) {
-    setupEnv(info, rawScript)
+  async setupEnv(info, rawScript, env) {
+    setupEnv(info, rawScript, env)
   },
   async setEnabledSourceLogout(enabled) {
     setEnabledSourceLogout(enabled)
